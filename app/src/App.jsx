@@ -26,7 +26,9 @@ function loadInitialItems() {
 export default function App() {
   const [items, setItems] = useState(loadInitialItems);
   const [activeTab, setActiveTab] = useState('list'); // 'list' | 'stats'
-  const [editingTask, setEditingTask] = useState(null);
+  const [editingId, setEditingId] = useState(null);
+  // Редактируемая задача вычисляется из items — единственный источник правды о задачах.
+  const editingTask = items.find((task) => task.id === editingId) ?? null;
 
   // Состояние фильтров
   const [query, setQuery] = useState('');
@@ -49,7 +51,7 @@ export default function App() {
           task.id === editingTask.id ? { ...task, title, category: taskCategory, priority } : task,
         ),
       );
-      setEditingTask(null);
+      setEditingId(null);
     } else {
       // Добавление новой задачи
       const newTask = {
@@ -72,11 +74,11 @@ export default function App() {
     const confirmed = window.confirm(`Удалить задачу «${task.title}»?`);
     if (!confirmed) return;
     setItems((prev) => prev.filter((item) => item.id !== task.id));
-    if (editingTask?.id === task.id) setEditingTask(null);
+    if (editingId === task.id) setEditingId(null);
   }
 
   function handleEdit(task) {
-    setEditingTask(task);
+    setEditingId(task.id);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -155,7 +157,7 @@ export default function App() {
           <TaskForm
             onSubmit={handleFormSubmit}
             editingTask={editingTask}
-            onCancelEdit={() => setEditingTask(null)}
+            onCancelEdit={() => setEditingId(null)}
           />
 
           <section aria-label="Список задач">
