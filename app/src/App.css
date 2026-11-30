@@ -420,3 +420,5 @@ select:focus {
   .task-item { grid-template-columns: 1fr; }
   .task-actions { justify-content: flex-end; }
 }
+
+.error-banner { display: flex; justify-content: space-between; align-items: center; gap: 1rem; background: #fdecea; border: 1px solid #f5c6c0; color: var(--red); border-radius: var(--radius); padding: 0.6rem 0.9rem; width: calc(100% - 3rem); max-width: 1100px; margin: 1rem auto 0; font-weight: 600; }

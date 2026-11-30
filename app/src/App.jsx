@@ -3,31 +3,16 @@ import TaskForm from './components/TaskForm.jsx';
 import FilterBar from './components/FilterBar.jsx';
 import TaskItem from './components/TaskItem.jsx';
 import StatsPanel from './components/StatsPanel.jsx';
-import { initialTasks, PRIORITY_WEIGHT } from './data/tasks.js';
+import { PRIORITY_WEIGHT } from './data/tasks.js';
+import { api } from './api.js';
 import './App.css';
 
-const STORAGE_KEY = 'tracker-items';
-
-// Читаем сохранённые записи один раз при запуске (ленивая инициализация useState).
-// Если сохранённых данных нет или они повреждены — берём стартовые записи.
-function loadInitialItems() {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed)) return parsed;
-    }
-  } catch (error) {
-    console.warn('Не удалось прочитать tracker-items из localStorage:', error);
-  }
-  return initialTasks;
-}
-
 export default function App() {
-  const [items, setItems] = useState(loadInitialItems);
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
   const [activeTab, setActiveTab] = useState('list'); // 'list' | 'stats'
   const [editingId, setEditingId] = useState(null);
-  // Редактируемая задача вычисляется из items — единственный источник правды о задачах.
   const editingTask = items.find((task) => task.id === editingId) ?? null;
 
   // Состояние фильтров
@@ -36,45 +21,62 @@ export default function App() {
   const [status, setStatus] = useState('all');
   const [sort, setSort] = useState('default');
 
-  // Каждый раз, когда список задач меняется, сохраняем его в localStorage.
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-  }, [items]);
-
-  // ------- Операции над задачами (CRUD) -------
-
-  function handleFormSubmit({ title, category: taskCategory, priority }) {
-    if (editingTask) {
-      // Редактирование существующей задачи
-      setItems((prev) =>
-        prev.map((task) =>
-          task.id === editingTask.id ? { ...task, title, category: taskCategory, priority } : task,
-        ),
-      );
-      setEditingId(null);
-    } else {
-      // Добавление новой задачи
-      const newTask = {
-        id: Date.now(), // уникальный id из текущего времени
-        title,
-        category: taskCategory,
-        priority,
-        done: false,
-      };
-      setItems((prev) => [newTask, ...prev]);
+  async function loadItems() {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await api.list();
+      setItems(data);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
     }
   }
 
-  function handleToggle(id) {
-    setItems((prev) => prev.map((task) => (task.id === id ? { ...task, done: !task.done } : task)));
+  // Загрузка при старте приложения
+  useEffect(() => {
+    loadItems();
+  }, []);
+
+  // ------- CRUD через API -------
+
+  async function handleFormSubmit({ title, category: taskCategory, priority }) {
+    try {
+      if (editingTask) {
+        const updated = await api.update(editingTask.id, { title, category: taskCategory, priority });
+        setItems((prev) => prev.map((task) => (task.id === updated.id ? updated : task)));
+        setEditingId(null);
+      } else {
+        const created = await api.create({ title, category: taskCategory, priority });
+        setItems((prev) => [...prev, created]);
+      }
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
-  function handleDelete(task) {
-    // Перед удалением всегда просим подтверждение.
+  async function handleToggle(id) {
+    const task = items.find((item) => item.id === id);
+    if (!task) return;
+    try {
+      const updated = await api.update(id, { done: !task.done });
+      setItems((prev) => prev.map((item) => (item.id === id ? updated : item)));
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleDelete(task) {
     const confirmed = window.confirm(`Удалить задачу «${task.title}»?`);
     if (!confirmed) return;
-    setItems((prev) => prev.filter((item) => item.id !== task.id));
-    if (editingId === task.id) setEditingId(null);
+    try {
+      await api.remove(task.id); // ответ 204, тела нет
+      setItems((prev) => prev.filter((item) => item.id !== task.id));
+      if (editingId === task.id) setEditingId(null);
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
   function handleEdit(task) {
@@ -89,7 +91,7 @@ export default function App() {
     setSort('default');
   }
 
-  // ------- Видимый список: поиск + фильтры + сортировка -------
+  // ------- Видимый список (вычисление из items) -------
 
   const visibleItems = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -99,7 +101,6 @@ export default function App() {
       const matchesCategory = category === 'all' || task.category === category;
       const matchesStatus =
         status === 'all' || (status === 'done' ? task.done : !task.done);
-      // Фильтры работают совместно: задача должна подойти под все условия.
       return matchesQuery && matchesCategory && matchesStatus;
     });
 
@@ -126,7 +127,6 @@ export default function App() {
         </div>
       </header>
 
-      {/* Вкладки «Список» и «Статистика» — без перезагрузки страницы */}
       <div className="tabs" role="tablist" aria-label="Разделы приложения">
         <button
           type="button"
@@ -152,6 +152,15 @@ export default function App() {
         </button>
       </div>
 
+      {error && (
+        <div className="error-banner" role="alert">
+          <span>{error}</span>
+          <button type="button" className="btn btn-small btn-ghost" onClick={loadItems}>
+            Повторить
+          </button>
+        </div>
+      )}
+
       {activeTab === 'list' ? (
         <main id="panel-list" role="tabpanel" aria-labelledby="tab-list" className="layout">
           <TaskForm
@@ -173,7 +182,12 @@ export default function App() {
               onReset={resetFilters}
             />
 
-            {visibleItems.length === 0 ? (
+            {loading ? (
+              <div className="empty-state" role="status">
+                <p className="empty-title">Загрузка…</p>
+                <p>Получаем задачи с сервера.</p>
+              </div>
+            ) : visibleItems.length === 0 ? (
               <div className="empty-state" role="status">
                 <p className="empty-title">Ничего не найдено</p>
                 <p>Попробуйте изменить поисковый запрос или нажмите «Сбросить фильтры».</p>
@@ -203,7 +217,7 @@ export default function App() {
       )}
 
       <footer className="app-footer">
-        Данные сохраняются в браузере (localStorage, ключ «tracker-items»).
+        Данные хранятся на сервере (FastAPI + SQLite). Фронтенд обращается к API по /api/
       </footer>
     </div>
   );
